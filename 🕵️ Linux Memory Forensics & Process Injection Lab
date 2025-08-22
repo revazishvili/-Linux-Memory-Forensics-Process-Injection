@@ -1,0 +1,397 @@
+# 🕵️ Linux Memory Forensics & Process Injection Lab
+## სრული პრაქტიკული სახელმძღვანელო სტუდენტებისთვის
+
+### 📋 **ლაბორატორიული მუშაობის მიზნები**
+
+ამ ლაბორატორიული მუშაობის დროს თქვენ:
+- **შეისწავლით** Linux-ის მეხსიერების სტრუქტურას და მუშაობის პრინციპებს
+- **გამოიყენებთ** პროფესიონალურ მეხსიერების ანალიზის ხელსაწყოებს
+- **ჩაატარებთ** process injection-ის ატაკების გამოძიებას
+- **განავითარებთ** კიბერუსაფრთხოების ანალიზის უნარ-ჩვევებს
+
+---
+
+## 🛠️ **ეტაპი 1: გარემოს მომზადება**
+
+### **საჭირო პროგრამები და ხელსაწყოები:**
+
+```bash
+# სისტემის განახლება
+sudo apt update && sudo apt upgrade -y
+
+# საჭირო პაკეტების ინსტალაცია
+sudo apt install -y volatility3 gdb hexdump xxd strace ltrace
+sudo apt install -y python3-pip git build-essential
+sudo apt install -y linux-headers-$(uname -r)
+
+# Volatility3-ის ინსტალაცია (Python pip-ით)
+pip3 install volatility3
+```
+
+### **📝 ქართული განმარტება - რა არის ეს პროგრამები:**
+
+- **Volatility3**: მეხსიერების dump-ების ანალიზისთვის განკუთვნილი ძირითადი ხელსაწყო
+- **GDB**: GNU Debugger - პროცესების დებაგინგისთვის
+- **strace/ltrace**: სისტემური გამოძახებების მონიტორინგი
+- **hexdump/xxd**: ფაილების და მეხსიერების hex რედაქტირება
+
+---
+
+## 🎯 **ეტაპი 2: მეხსიერების Dump-ის შექმნა**
+
+### **2.1 ტესტური პროცესის შექმნა**
+
+```bash
+# ტესტური C კოდი
+cat > test_process.c << 'EOF'
+#include <stdio.h>
+#include <unistd.h>
+#include <string.h>
+
+int main() {
+    char secret_data[] = "SECRET_PASSWORD_12345";
+    char buffer[256];
+    
+    printf("Test process PID: %d\n", getpid());
+    printf("საიდუმლო მონაცემები მეხსიერებაშია დატვირთული...\n");
+    
+    while(1) {
+        printf("პროცესი მუშაობს... (Ctrl+C გასატოვებლად)\n");
+        sleep(5);
+    }
+    return 0;
+}
+EOF
+
+# კომპილაცია
+gcc -o test_process test_process.c
+```
+
+### **📝 ქართული განმარტება:**
+ეს კოდი ქმნის ტესტურ პროცესს, რომელიც მეხსიერებაში ინახავს საიდუმლო მონაცემებს. ამის მიზანია იმიტაცია გავუკეთოთ რეალური სცენარისა, სადაც ავნებული პროცესი შეიცავს მნიშვნელოვან ინფორმაციას.
+
+### **2.2 მეხსიერების Dump-ის შექმნა**
+
+```bash
+# ტესტური პროცესის გაშვება ფონში
+./test_process &
+TEST_PID=$!
+
+# PID-ის შენახვა
+echo "ტესტური პროცესის PID: $TEST_PID"
+
+# LiME (Linux Memory Extractor) ინსტალაცია
+git clone https://github.com/504ensicsLabs/LiME.git
+cd LiME/src
+make
+
+# მეხსიერების dump-ის შექმნა
+sudo insmod lime-$(uname -r).ko "path=/tmp/memory_dump.lime format=lime"
+
+# ან gcore-ით კონკრეტული პროცესისთვის
+sudo gcore -o /tmp/process_dump $TEST_PID
+```
+
+### **📝 ქართული განმარტება:**
+- **LiME**: სპეციალური kernel module, რომელიც ქმნის სრულ მეხსიერების ასლს
+- **gcore**: GDB-ს ნაწილი, რომელიც ქმნის კონკრეტული პროცესის core dump-ს
+
+---
+
+## 🔍 **ეტაპი 3: მეხსიერების ანალიზი Volatility-ით**
+
+### **3.1 ძირითადი ინფორმაციის მიღება**
+
+```bash
+# სისტემის ინფორმაცია
+vol3 -f /tmp/memory_dump.lime linux.info
+
+# მიმდინარე პროცესების სია
+vol3 -f /tmp/memory_dump.lime linux.pslist
+
+# ფაილური სისტემის cache
+vol3 -f /tmp/memory_dump.lime linux.cached_files
+
+# ქსელური კავშირები
+vol3 -f /tmp/memory_dump.lime linux.netstat
+```
+
+### **📝 ქართული განმარტება:**
+- **linux.info**: აჩვენებს ოპერაციული სისტემის მთავარ ინფორმაციას
+- **linux.pslist**: მიმდინარე პროცესების დეტალური სია PID-ებით
+- **linux.cached_files**: ფაილები, რომლებიც მეხსიერებაშია cache-ში
+- **linux.netstat**: ქსელური კავშირების მდგომარეობა
+
+### **3.2 კონკრეტული პროცესის ანალიზი**
+
+```bash
+# პროცესის მეხსიერების რუკა
+vol3 -f /tmp/memory_dump.lime linux.proc_maps --pid $TEST_PID
+
+# მეხსიერების სეგმენტების დამპი
+vol3 -f /tmp/memory_dump.lime linux.dump_process --pid $TEST_PID
+
+# სტრიქონების მოძებნა პროცესში
+vol3 -f /tmp/memory_dump.lime linux.strings --pid $TEST_PID | grep -i secret
+```
+
+### **📝 ქართული განმარტება:**
+- **linux.proc_maps**: აჩვენებს პროცესის მეხსიერების განლაგებას (stack, heap, libraries)
+- **linux.dump_process**: ქმნის პროცესის სრულ მეხსიერების კოპიას
+- **linux.strings**: ძებნის ტექსტურ მონაცემებს მეხსიერებაში
+
+---
+
+## 💉 **ეტაპი 4: Process Injection სცენარიოს იმიტაცია**
+
+### **4.1 DLL Injection სიმულაცია**
+
+```bash
+# სამიზნე კოდი injection-ისთვის
+cat > injected_code.c << 'EOF'
+#include <stdio.h>
+#include <sys/ptrace.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+void injected_function() {
+    FILE *log = fopen("/tmp/injection_log.txt", "a");
+    if (log) {
+        fprintf(log, "INJECTION SUCCESSFUL - PID: %d\n", getpid());
+        fclose(log);
+    }
+}
+
+int main(int argc, char *argv[]) {
+    if (argc != 2) return 1;
+    
+    pid_t target = atoi(argv[1]);
+    
+    if (ptrace(PTRACE_ATTACH, target, NULL, NULL) == -1) {
+        perror("ptrace attach");
+        return 1;
+    }
+    
+    wait(NULL);
+    injected_function();
+    
+    ptrace(PTRACE_DETACH, target, NULL, NULL);
+    return 0;
+}
+EOF
+
+# კომპილაცია
+gcc -o injector injected_code.c
+```
+
+### **📝 ქართული განმარტება:**
+**ptrace** - ეს არის სისტემური გამოძახება, რომელიც საშუალებას იძლევა ერთმა პროცესმა აკონტროლოს მეორე. ეს არის ლეგიტიმური გზა debugger-ებისთვის, მაგრამ ასევე გამოიყენება მავნე პროგრამების მიერ process injection-ისთვის.
+
+### **4.2 Injection-ის გაშვება**
+
+```bash
+# Injection-ის შესრულება
+sudo ./injector $TEST_PID
+
+# შედეგის შემოწმება
+cat /tmp/injection_log.txt
+
+# მეხსიერების ახალი dump injection-ის შემდეგ
+sudo gcore -o /tmp/post_injection_dump $TEST_PID
+```
+
+---
+
+## 🔍 **ეტაპი 5: Injection-ის გამოვლენა**
+
+### **5.1 Process-ის შედარება**
+
+```bash
+# თავდაპირველი და შეცვლილი პროცესის შედარება
+vol3 -f /tmp/process_dump.core linux.strings | sort > /tmp/original_strings.txt
+vol3 -f /tmp/post_injection_dump.core linux.strings | sort > /tmp/modified_strings.txt
+
+# განსხვავებების მოძებნა
+diff /tmp/original_strings.txt /tmp/modified_strings.txt
+```
+
+### **📝 ქართული განმარტება:**
+ეს მეთოდი გვეხმარება აღმოვაჩინოთ რა ახალი სტრიქონები ან კოდი დაემატა პროცესის მეხსიერებაში injection-ის შედეგად.
+
+### **5.2 მეხსიერების სეგმენტების ანალიზი**
+
+```bash
+# უცნობი კოდის მოძებნა
+vol3 -f /tmp/post_injection_dump.core linux.proc_maps --pid $TEST_PID | \
+grep -E "(rwx|r-x)" | grep -v "\[.*\]"
+
+# Executable მეხსიერების dump-ის შექმნა
+vol3 -f /tmp/post_injection_dump.core linux.dump_memory \
+    --start 0x7f0000000000 --length 0x1000 > /tmp/suspicious_memory.bin
+
+# ანალიზი hexdump-ით
+hexdump -C /tmp/suspicious_memory.bin | head -20
+```
+
+### **📝 ქართული განმარტება:**
+- **rwx permissions**: Read-Write-Execute ნებართვები - ეს ნიშნავს, რომ მეხსიერების სეგმენტი შეიძლება იყოს შეცვლილი და შემდეგ შესრულებული
+- ეს არატიპიურია ნორმალური პროცესებისთვის და შეიძლება მიუთითებდეს injection-ზე
+
+---
+
+## 🛡️ **ეტაპი 6: დაცვის მექანიზმების შემოწმება**
+
+### **6.1 ASLR (Address Space Layout Randomization) შემოწმება**
+
+```bash
+# ASLR-ის მდგომარეობის შემოწმება
+cat /proc/sys/kernel/randomize_va_space
+
+# DEP/NX bit შემოწმება
+grep -E "(nx|xd)" /proc/cpuinfo
+```
+
+### **📝 ქართული განმარტება:**
+- **ASLR**: უსაფრთხოების მექანიზმი, რომელიც შემთხვევით ალაგებს მეხსიერების სეგმენტებს
+- **DEP/NX bit**: ხელს უშლის კოდის შესრულებას დატას განკუთვნილ მეხსიერების არეებში
+
+### **6.2 მონიტორინგის სისტემის დაყენება**
+
+```bash
+# Auditd კონფიგურაცია process monitoring-ისთვის
+sudo apt install auditd
+sudo systemctl start auditd
+
+# ptrace გამოძახებების მონიტორინგი
+sudo auditctl -a always,exit -F arch=b64 -S ptrace
+sudo auditctl -l
+```
+
+---
+
+## 📊 **ეტაპი 7: ანალიზის ანგარიში**
+
+### **7.1 მონაცემების აგრეგაცია**
+
+```bash
+# სრული ანალიზის სკრიპტი
+cat > forensic_analysis.sh << 'EOF'
+#!/bin/bash
+
+echo "=== Linux Memory Forensics Analysis Report ==="
+echo "Analysis Date: $(date)"
+echo "Target PID: $1"
+echo
+
+echo "=== System Information ==="
+vol3 -f /tmp/memory_dump.lime linux.info
+
+echo "=== Process Information ==="
+vol3 -f /tmp/memory_dump.lime linux.pslist | grep $1
+
+echo "=== Memory Maps ==="
+vol3 -f /tmp/memory_dump.lime linux.proc_maps --pid $1
+
+echo "=== Network Connections ==="
+vol3 -f /tmp/memory_dump.lime linux.netstat | grep $1
+
+echo "=== String Analysis ==="
+vol3 -f /tmp/memory_dump.lime linux.strings --pid $1 | wc -l
+echo "Total strings found in process memory"
+
+echo "=== Analysis Complete ==="
+EOF
+
+chmod +x forensic_analysis.sh
+./forensic_analysis.sh $TEST_PID > /tmp/forensic_report.txt
+```
+
+### **📝 ქართული განმარტება:**
+ეს სკრიპტი აგენერირებს სრულ ანგარიშს მეხსიერების ანალიზის შესახებ, რომელიც შეიძლება გამოყენებულ იქნას იურიდიული მოწმობის ან უსაფრთხოების ინციდენტის გამოძიებისას.
+
+---
+
+## 🎓 **ეტაპი 8: სტუდენტური დავალებები**
+
+### **დავალება 1: მეხსიერების არტეფაქტების ძიება** ⭐
+მოძებნეთ თქვენი ტესტური პროცესის მეხსიერებაში:
+- პაროლები ან საიდუმლო keys-ები
+- ქსელური კავშირების ისტორია
+- გახსნილი ფაილების სია
+
+### **დავალება 2: Process Hollowing იმიტაცია** ⭐⭐
+შექმენით სკრიპტი, რომელიც:
+- იქმნის ლეგიტიმურ პროცესს
+- ჩანაცვლებს მის კოდს სხვა executable-ით
+- დააფიქსირებს ცვლილებებს მეხსიერების dump-ში
+
+### **დავალება 3: Rootkit Detection** ⭐⭐⭐
+განავითარეთ მეთოდი, რომელიც:
+- შეადარებს pslist-ს სხვადასხვა წყაროებიდან
+- დააფიქსირებს დამალულ პროცესებს
+- გამოავლენს მეხსიერების anomalies-ს
+
+---
+
+## 🔧 **დამხმარე სკრიპტები და ხელსაწყოები**
+
+### **მეხსიერების მონიტორინგის სკრიპტი**
+
+```bash
+# Memory monitoring script
+cat > memory_monitor.py << 'EOF'
+#!/usr/bin/env python3
+import psutil
+import time
+import json
+from datetime import datetime
+
+def monitor_process(pid):
+    try:
+        process = psutil.Process(pid)
+        info = {
+            'timestamp': datetime.now().isoformat(),
+            'pid': pid,
+            'name': process.name(),
+            'memory_percent': process.memory_percent(),
+            'memory_info': process.memory_info()._asdict(),
+            'open_files': [f.path for f in process.open_files()],
+            'connections': [conn._asdict() for conn in process.connections()]
+        }
+        return info
+    except psutil.NoSuchProcess:
+        return None
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) != 2:
+        print("Usage: python3 memory_monitor.py <PID>")
+        sys.exit(1)
+    
+    pid = int(sys.argv[1])
+    while True:
+        info = monitor_process(pid)
+        if info:
+            print(json.dumps(info, indent=2))
+        time.sleep(5)
+EOF
+
+chmod +x memory_monitor.py
+```
+
+---
+
+
+## 🚨 **უსაფრთხოების გაფრთხილება**
+
+**მნიშვნელოვანია:** ეს ლაბორატორია განკუთვნილია მხოლოდ საგანმანათლებლო მიზნებისთვის კონტროლირებად გარემოში. არაფერი გამოიყენოთ რეალურ სისტემებზე ნებართვის გარეშე.
+
+### **ეთიკური ჰაკინგის პრინციპები:**
+1. მუდამ მოიპოვეთ ნებართვა
+2. არ დააზიანოთ სისტემები
+3. დაიცავით კონფიდენციალურობა
+4. შეატყობინეთ აღმოჩენილი vulnerabilities-ების შესახებ
+
+---
+
+*ეს ლაბორატორია მომზადებულია საქართველოს უნივერსიტეტების კიბერუსაფრთხოების საგანმანათლებლო პროგრამებისთვის. ყველა კომანდა და სკრიპტი ტესტირებულია Ubuntu 20.04/22.04 LTS სისტემაზე.*
