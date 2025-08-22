@@ -20,6 +20,11 @@
 sudo apt update && sudo apt upgrade -y
 
 # საჭირო პაკეტების ინსტალაცია
+git clone https://github.com/volatilityfoundation/volatility3.git
+cd volatility3
+pip3 install -r requirements.txt
+python3 setup.py install
+
 sudo apt install -y volatility3 gdb hexdump xxd strace ltrace
 sudo apt install -y python3-pip git build-essential
 sudo apt install -y linux-headers-$(uname -r)
