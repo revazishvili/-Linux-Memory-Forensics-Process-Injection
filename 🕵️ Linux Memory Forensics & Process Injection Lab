@@ -206,6 +206,12 @@ wget http://[Ubuntu_IP]:8000/memory_dump.raw
 
 ### 3.1. Volatility 3 Source Code დაყენება
 
+git clone https://github.com/volatilityfoundation/volatility3.git
+cd volatility3/
+pip3 install -r requirements.txt
+python3 vol.py -h
+
+
 ```bash
 # Update packages
 sudo apt update
