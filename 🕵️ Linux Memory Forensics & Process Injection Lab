@@ -1,4 +1,7 @@
 # Linux Memory Forensics ლაბი - სრული სახელმძღვანელო
+#https://cpuu.hashnode.dev/an-introduction-to-volatility-3
+
+
 
 ## ლაბის მიზანი
 მოვამზადოთ memory dump Ubuntu 22.04 მანქანაზე და გავაანალიზოთ იგი Kali Linux-ზე Volatility ხელსაწყოთი.
