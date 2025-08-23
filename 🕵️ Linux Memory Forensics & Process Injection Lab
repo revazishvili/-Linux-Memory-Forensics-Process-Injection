@@ -1,402 +1,523 @@
-# 🕵️ Linux Memory Forensics & Process Injection Lab
-## სრული პრაქტიკული სახელმძღვანელო სტუდენტებისთვის
+# Linux Memory Forensics ლაბი - სრული სახელმძღვანელო
 
-### 📋 **ლაბორატორიული მუშაობის მიზნები**
+## ლაბის მიზანი
+მოვამზადოთ memory dump Ubuntu 22.04 მანქანაზე და გავაანალიზოთ იგი Kali Linux-ზე Volatility ხელსაწყოთი.
 
-ამ ლაბორატორიული მუშაობის დროს თქვენ:
-- **შეისწავლით** Linux-ის მეხსიერების სტრუქტურას და მუშაობის პრინციპებს
-- **გამოიყენებთ** პროფესიონალურ მეხსიერების ანალიზის ხელსაწყოებს
-- **ჩაატარებთ** process injection-ის ატაკების გამოძიებას
-- **განავითარებთ** კიბერუსაფრთხოების ანალიზის უნარ-ჩვევებს
+## საჭირო მანქანები
+- **Target მანქანა**: Ubuntu 22.04 (ვინც არის დაზარალებული)
+- **Forensic მანქანა**: Kali Linux (ვისაც აკეთებს ანალიზს)
 
 ---
 
-## 🛠️ **ეტაპი 1: გარემოს მომზადება**
+## ნაბიჯი 1: Ubuntu 22.04 მანქანის მომზადება (Target)
 
-### **საჭირო პროგრამები და ხელსაწყოები:**
+### 1.1. LiME (Linux Memory Extractor) დაყენება - პრობლემური მეთოდი
 
 ```bash
-# სისტემის განახლება
+# Update packages
 sudo apt update && sudo apt upgrade -y
 
-# საჭირო პაკეტების ინსტალაცია
-git clone https://github.com/volatilityfoundation/volatility3.git
-cd volatility3
-pip3 install -r requirements.txt
-python3 setup.py install
+# Install required packages
+sudo apt install git build-essential linux-headers-$(uname -r) -y
 
-sudo apt install -y volatility3 gdb hexdump xxd strace ltrace
-sudo apt install -y python3-pip git build-essential
-sudo apt install -y linux-headers-$(uname -r)
-
-# Volatility3-ის ინსტალაცია (Python pip-ით)
-pip3 install volatility3
-```
-
-### **📝 ქართული განმარტება - რა არის ეს პროგრამები:**
-
-- **Volatility3**: მეხსიერების dump-ების ანალიზისთვის განკუთვნილი ძირითადი ხელსაწყო
-- **GDB**: GNU Debugger - პროცესების დებაგინგისთვის
-- **strace/ltrace**: სისტემური გამოძახებების მონიტორინგი
-- **hexdump/xxd**: ფაილების და მეხსიერების hex რედაქტირება
-
----
-
-## 🎯 **ეტაპი 2: მეხსიერების Dump-ის შექმნა**
-
-### **2.1 ტესტური პროცესის შექმნა**
-
-```bash
-# ტესტური C კოდი
-cat > test_process.c << 'EOF'
-#include <stdio.h>
-#include <unistd.h>
-#include <string.h>
-
-int main() {
-    char secret_data[] = "SECRET_PASSWORD_12345";
-    char buffer[256];
-    
-    printf("Test process PID: %d\n", getpid());
-    printf("საიდუმლო მონაცემები მეხსიერებაშია დატვირთული...\n");
-    
-    while(1) {
-        printf("პროცესი მუშაობს... (Ctrl+C გასატოვებლად)\n");
-        sleep(5);
-    }
-    return 0;
-}
-EOF
-
-# კომპილაცია
-gcc -o test_process test_process.c
-```
-
-### **📝 ქართული განმარტება:**
-ეს კოდი ქმნის ტესტურ პროცესს, რომელიც მეხსიერებაში ინახავს საიდუმლო მონაცემებს. ამის მიზანია იმიტაცია გავუკეთოთ რეალური სცენარისა, სადაც ავნებული პროცესი შეიცავს მნიშვნელოვან ინფორმაციას.
-
-### **2.2 მეხსიერების Dump-ის შექმნა**
-
-```bash
-# ტესტური პროცესის გაშვება ფონში
-./test_process &
-TEST_PID=$!
-
-# PID-ის შენახვა
-echo "ტესტური პროცესის PID: $TEST_PID"
-
-# LiME (Linux Memory Extractor) ინსტალაცია
+# Download LiME
+cd /tmp
 git clone https://github.com/504ensicsLabs/LiME.git
 cd LiME/src
+
+# Compile LiME module
 make
 
-# მეხსიერების dump-ის შექმნა
+# თუ Secure Boot ჩართულია, გამოიყენე ერთ-ერთი ეს მეთოდი:
+
+# შემოწმება Secure Boot-ის სტატუსი
+mokutil --sb-state
+
+# მცდელობა module-ის ჩატვირთვაზე:
 sudo insmod lime-$(uname -r).ko "path=/tmp/memory_dump.lime format=lime"
 
-# ან gcore-ით კონკრეტული პროცესისთვის
-sudo gcore -o /tmp/process_dump $TEST_PID
+# თუ "Operation not permitted" ერორი გამოვიდა - Secure Boot ჩართულია!
 ```
 
-### **📝 ქართული განმარტება:**
-- **LiME**: სპეციალური kernel module, რომელიც ქმნის სრულ მეხსიერების ასლს
-- **gcore**: GDB-ს ნაწილი, რომელიც ქმნის კონკრეტული პროცესის core dump-ს
-
----
-
-## 🔍 **ეტაპი 3: მეხსიერების ანალიზი Volatility-ით**
-
-### **3.1 ძირითადი ინფორმაციის მიღება**
+### 1.1.1. Secure Boot შემოწმება და გამორთვა
 
 ```bash
-# სისტემის ინფორმაცია
-vol3 -f /tmp/memory_dump.lime linux.info
+# შემოწმება Secure Boot-ის სტატუსი
+mokutil --sb-state
+# ან
+sudo dmesg | grep -i "secure boot"
 
-# მიმდინარე პროცესების სია
-vol3 -f /tmp/memory_dump.lime linux.pslist
-
-# ფაილური სისტემის cache
-vol3 -f /tmp/memory_dump.lime linux.cached_files
-
-# ქსელური კავშირები
-vol3 -f /tmp/memory_dump.lime linux.netstat
+# თუ ჩართულია:
+echo "1. გადი BIOS/UEFI Settings-ში (F2/F12/Del დაჭერით რესტარტისას)"
+echo "2. მოძებნე 'Secure Boot' ოფცია"
+echo "3. გამორთე (Disable)"
+echo "4. Save & Exit და რესტარტი"
 ```
 
-### **📝 ქართული განმარტება:**
-- **linux.info**: აჩვენებს ოპერაციული სისტემის მთავარ ინფორმაციას
-- **linux.pslist**: მიმდინარე პროცესების დეტალური სია PID-ებით
-- **linux.cached_files**: ფაილები, რომლებიც მეხსიერებაშია cache-ში
-- **linux.netstat**: ქსელური კავშირების მდგომარეობა
-
-### **3.2 კონკრეტული პროცესის ანალიზი**
+### 1.3. Symbol Files-ის მომზადება (მნიშვნელოვანი!)
 
 ```bash
-# პროცესის მეხსიერების რუკა
-vol3 -f /tmp/memory_dump.lime linux.proc_maps --pid $TEST_PID
+# Ubuntu მანქანაზე შექმენი symbol ფაილები Volatility-ისთვის:
 
-# მეხსიერების სეგმენტების დამპი
-vol3 -f /tmp/memory_dump.lime linux.dump_process --pid $TEST_PID
+# შენახე kernel info
+uname -r > /tmp/kernel_version.txt
+cat /proc/version > /tmp/kernel_info.txt
 
-# სტრიქონების მოძებნა პროცესში
-vol3 -f /tmp/memory_dump.lime linux.strings --pid $TEST_PID | grep -i secret
+# Copy symbols (თუ არსებობს)
+sudo cp /proc/kallsyms /tmp/ 2>/dev/null || echo "kallsyms არ მოიძებნა"
+sudo cp /boot/System.map-$(uname -r) /tmp/ 2>/dev/null || echo "System.map არ მოიძებნა"
+
+# შექმენი compressed archive
+cd /tmp
+tar -czf symbols_$(uname -r).tar.gz kallsyms System.map-$(uname -r) kernel_*.txt 2>/dev/null
 ```
 
-### **📝 ქართული განმარტება:**
-- **linux.proc_maps**: აჩვენებს პროცესის მეხსიერების განლაგებას (stack, heap, libraries)
-- **linux.dump_process**: ქმნის პროცესის სრულ მეხსიერების კოპიას
-- **linux.strings**: ძებნის ტექსტურ მონაცემებს მეხსიერებაში
-
----
-
-## 💉 **ეტაპი 4: Process Injection სცენარიოს იმიტაცია**
-
-### **4.1 DLL Injection სიმულაცია**
+#### მეთოდი A: AVML (რეკომენდებული)
 
 ```bash
-# სამიზნე კოდი injection-ისთვის
-cat > injected_code.c << 'EOF'
-#include <stdio.h>
-#include <sys/ptrace.h>
-#include <sys/wait.h>
-#include <unistd.h>
+# Download AVML (Microsoft-ის memory acquisition tool)
+cd /tmp
+wget https://github.com/microsoft/avml/releases/download/v0.13.0/avml
+chmod +x avml
 
-void injected_function() {
-    FILE *log = fopen("/tmp/injection_log.txt", "a");
-    if (log) {
-        fprintf(log, "INJECTION SUCCESSFUL - PID: %d\n", getpid());
-        fclose(log);
-    }
-}
+# Create memory dump (LiME compatible format)
+sudo ./avml memory_dump.lime
 
-int main(int argc, char *argv[]) {
-    if (argc != 2) return 1;
-    
-    pid_t target = atoi(argv[1]);
-    
-    if (ptrace(PTRACE_ATTACH, target, NULL, NULL) == -1) {
-        perror("ptrace attach");
-        return 1;
-    }
-    
-    wait(NULL);
-    injected_function();
-    
-    ptrace(PTRACE_DETACH, target, NULL, NULL);
-    return 0;
-}
-EOF
+# ან compressed format (ნაკლები ზომა)
+sudo ./avml --compress memory_dump.lime.compressed
 
-# კომპილაცია
-gcc -o injector injected_code.c
+# ან raw format (Volatility 2 compatible)
+sudo ./avml --format raw memory_dump.raw
 ```
 
-### **📝 ქართული განმარტება:**
-**ptrace** - ეს არის სისტემური გამოძახება, რომელიც საშუალებას იძლევა ერთმა პროცესმა აკონტროლოს მეორე. ეს არის ლეგიტიმური გზა debugger-ებისთვის, მაგრამ ასევე გამოიყენება მავნე პროგრამების მიერ process injection-ისთვის.
-
-### **4.2 Injection-ის გაშვება**
+#### მეთოდი B: /proc/kcore გამოყენება
 
 ```bash
-# Injection-ის შესრულება
-sudo ./injector $TEST_PID
+# შემოწმება მეხსიერების ზომა
+free -h
 
-# შედეგის შემოწმება
-cat /tmp/injection_log.txt
+# შექმენი dump (4GB RAM-ისთვის მაგალითად)
+sudo dd if=/proc/kcore of=/tmp/memory_dump.raw bs=1M count=4096
+# count-ი შეცვალე შენი RAM-ის მიხედვით
 
-# მეხსიერების ახალი dump injection-ის შემდეგ
-sudo gcore -o /tmp/post_injection_dump $TEST_PID
+# ან უფრო მცირე ზომისთვის (1GB)
+sudo dd if=/proc/kcore of=/tmp/memory_dump.raw bs=1M count=1024
 ```
 
----
-
-## 🔍 **ეტაპი 5: Injection-ის გამოვლენა**
-
-### **5.1 Process-ის შედარება**
+#### მეთოდი C: fmem module (თუ ხელმისაწვდომია)
 
 ```bash
-# თავდაპირველი და შეცვლილი პროცესის შედარება
-vol3 -f /tmp/process_dump.core linux.strings | sort > /tmp/original_strings.txt
-vol3 -f /tmp/post_injection_dump.core linux.strings | sort > /tmp/modified_strings.txt
+# Install fmem
+sudo apt install fmem-dkms -y
+sudo modprobe fmem
 
-# განსხვავებების მოძებნა
-diff /tmp/original_strings.txt /tmp/modified_strings.txt
+# Create dump
+sudo dd if=/dev/fmem of=/tmp/fmem_dump.raw bs=1M count=2048
 ```
 
-### **📝 ქართული განმარტება:**
-ეს მეთოდი გვეხმარება აღმოვაჩინოთ რა ახალი სტრიქონები ან კოდი დაემატა პროცესის მეხსიერებაში injection-ის შედეგად.
-
-### **5.2 მეხსიერების სეგმენტების ანალიზი**
+### 1.2. ალტერნატიული მეთოდები - მარტივი და სანდო
 
 ```bash
-# უცნობი კოდის მოძებნა
-vol3 -f /tmp/post_injection_dump.core linux.proc_maps --pid $TEST_PID | \
-grep -E "(rwx|r-x)" | grep -v "\[.*\]"
+# მეთოდი A: /proc/kcore გამოყენება (ყველაზე მარტივი)
+sudo dd if=/proc/kcore of=/tmp/memory_dump.raw bs=1M count=1000
+# count=1000 ნიშნავს დაახლოებით 1GB, შეცვალე შენი RAM-ის მიხედვით
 
-# Executable მეხსიერების dump-ის შექმნა
-vol3 -f /tmp/post_injection_dump.core linux.dump_memory \
-    --start 0x7f0000000000 --length 0x1000 > /tmp/suspicious_memory.bin
+# მეთოდი B: /dev/mem თუ ხელმისაწვდომია
+sudo dd if=/dev/mem of=/tmp/memory_dump.raw bs=1M 2>/dev/null || echo "/dev/mem არ არის ხელმისაწვდომი"
 
-# ანალიზი hexdump-ით
-hexdump -C /tmp/suspicious_memory.bin | head -20
+# მეთოდი C: AVML გამოყენება (Microsoft-ის tool)
+cd /tmp
+wget https://github.com/microsoft/avml/releases/download/v0.13.0/avml
+chmod +x avml
+sudo ./avml memory_dump.lime
+
+# მეთოდი D: Manual memory extraction
+cat /proc/meminfo  # ნახე რამდენი მეხსიერება გაქვს
+sudo cat /proc/kcore > /tmp/memory_dump.raw
 ```
 
-### **📝 ქართული განმარტება:**
-- **rwx permissions**: Read-Write-Execute ნებართვები - ეს ნიშნავს, რომ მეხსიერების სეგმენტი შეიძლება იყოს შეცვლილი და შემდეგ შესრულებული
-- ეს არატიპიურია ნორმალური პროცესებისთვის და შეიძლება მიუთითებდეს injection-ზე
-
----
-
-## 🛡️ **ეტაპი 6: დაცვის მექანიზმების შემოწმება**
-
-### **6.1 ASLR (Address Space Layout Randomization) შემოწმება**
+### 1.2.1. სანდო მეთოდი - AVML (რეკომენდებული)
 
 ```bash
-# ASLR-ის მდგომარეობის შემოწმება
-cat /proc/sys/kernel/randomize_va_space
+# Download AVML (უფრო მოდერნული LiME-ის ალტერნატივა)
+cd /tmp
+curl -L -O https://github.com/microsoft/avml/releases/latest/download/avml
+chmod +x avml
 
-# DEP/NX bit შემოწმება
-grep -E "(nx|xd)" /proc/cpuinfo
+# Create memory dump
+sudo ./avml /tmp/memory_dump.lime
+
+# ან compressed format
+sudo ./avml --compress /tmp/memory_dump.lime.compressed
 ```
 
-### **📝 ქართული განმარტება:**
-- **ASLR**: უსაფრთხოების მექანიზმი, რომელიც შემთხვევით ალაგებს მეხსიერების სეგმენტებს
-- **DEP/NX bit**: ხელს უშლის კოდის შესრულებას დატას განკუთვნილ მეხსიერების არეებში
-
-### **6.2 მონიტორინგის სისტემის დაყენება**
+### 1.4. სიმულაციისთვის საინტერესო აქტივობები
 
 ```bash
-# Auditd კონფიგურაცია process monitoring-ისთვის
-sudo apt install auditd
-sudo systemctl start auditd
+# Create some suspicious activities for analysis
+echo "secret_password123" > /tmp/secret.txt
+echo "admin:P@ssw0rd!" > /tmp/credentials.txt
 
-# ptrace გამოძახებების მონიტორინგი
-sudo auditctl -a always,exit -F arch=b64 -S ptrace
-sudo auditctl -l
+# Open files in editors
+gedit /tmp/secret.txt &
+nano /tmp/credentials.txt &
+
+# Network activity
+wget http://httpbin.org/ip &
+curl -s http://httpbin.org/user-agent &
+
+# Browser activity
+firefox &
+sleep 5
+
+# Background processes
+python3 -c "import time; print('Background script running'); time.sleep(300)" &
+sleep 2
+
+# SSH attempts (simulation)
+ssh-keygen -t rsa -f /tmp/test_key -N "" &
+
+# Show active processes before dump
+ps aux | head -10
+echo "=== Memory dump შექმნის დრო! ==="
 ```
 
 ---
 
-## 📊 **ეტაპი 7: ანალიზის ანგარიში**
+## ნაბიჯი 2: Memory Dump-ის გადატანა
 
-### **7.1 მონაცემების აგრეგაცია**
+### Kali Linux მანქანაზე გადაიტანე memory dump:
 
 ```bash
-# სრული ანალიზის სკრიპტი
-cat > forensic_analysis.sh << 'EOF'
+# Ubuntu მანქანაზე (უნდა გაუშვა):
+sudo python3 -m http.server 8000 -d /tmp
+
+# Kali მანქანაზე (უნდა ჩამოტვირთო):
+mkdir ~/memory_forensics
+cd ~/memory_forensics
+wget http://[Ubuntu_IP]:8000/memory_dump.lime
+# ან თუ dd გამოიყენე:
+wget http://[Ubuntu_IP]:8000/memory_dump.raw
+```
+
+---
+
+## ნაბიჯი 3: Kali Linux-ზე Volatility დაყენება
+
+### 3.1. Volatility 3 Source Code დაყენება
+
+```bash
+# Update packages
+sudo apt update
+
+# Install Python and dependencies
+sudo apt install python3-pip git strings-utils -y
+
+# Download Volatility 3 source code
+cd ~/memory_forensics
+git clone https://github.com/volatilityfoundation/volatility3.git
+
+# შექმენი alias მარტივი გამოსაყენებლად:
+echo 'alias vol="python3 ~/memory_forensics/volatility3/vol.py"' >> ~/.bashrc
+source ~/.bashrc
+
+# შემოწმება
+python3 ~/memory_forensics/volatility3/vol.py -h | head -10
+```
+
+### 3.2. Volatility 2 დაყენება (Backup Option)
+
+```bash
+# Install Volatility 2 (უფრო მარტივი profile support)
+sudo apt install volatility -y
+
+# შემოწმება available profiles
+volatility --info | grep Linux
+
+# Test volatility 2
+volatility -f memory_dump.lime --profile=LinuxUbuntu2004x64 linux_pslist 2>/dev/null || echo "Profile არ მოიძებნა"
+```
+
+---
+
+## ნაბიჯი 4: Memory Analysis ანალიზი
+
+### 4.1. Memory Dump შემოწმება
+
+```bash
+cd ~/memory_forensics
+
+# შემოწმება ფაილის ზომა და ტიპი
+ls -lh memory_dump.*
+file memory_dump.*
+
+# Header-ის შემოწმება
+head -c 100 memory_dump.lime | xxd
+
+# LiME format verification
+strings memory_dump.lime | head -10
+```
+
+### 4.2. Volatility 3 Analysis (თუ symbols მუშაობს)
+
+```bash
+# შექმენი alias თუ არ გაქვს
+alias vol="python3 ~/memory_forensics/volatility3/vol.py"
+
+# System info
+vol -f memory_dump.lime banners.Banners
+
+# Process analysis
+vol -f memory_dump.lime linux.pslist.PsList
+vol -f memory_dump.lime linux.pstree.PsTree
+vol -f memory_dump.lime linux.psaux.PsAux
+
+# Network analysis
+vol -f memory_dump.lime linux.sockstat.Sockstat
+vol -f memory_dump.lime linux.lsof.Lsof
+
+# Bash history
+vol -f memory_dump.lime linux.bash.Bash
+
+# Environment variables
+vol -f memory_dump.lime linux.envars.Envars
+```
+
+### 4.3. Volatility 2 Analysis (Fallback)
+
+```bash
+# Profile detection (სცადე ეს profiles)
+volatility -f memory_dump.lime --profile=LinuxUbuntu2204x64 linux_banner
+volatility -f memory_dump.lime --profile=LinuxUbuntu2004x64 linux_pslist
+volatility -f memory_dump.lime --profile=LinuxGenericx64 linux_pslist
+
+# თუ რომელიმე მუშაობს:
+volatility -f memory_dump.lime --profile=LinuxGenericx64 linux_pslist
+volatility -f memory_dump.lime --profile=LinuxGenericx64 linux_netstat
+volatility -f memory_dump.lime --profile=LinuxGenericx64 linux_bash
+```
+
+### 4.4. Symbol Table-ის პრობლემის გადაჭრა
+
+```bash
+# თუ "Unsatisfied requirement" ერორი გამოვიდა:
+
+# მეთოდი 1: Ubuntu-დან symbols გადმოტანა
+# (Ubuntu მანქანაზე შექმნილი symbols_*.tar.gz ფაილი)
+tar -xzf symbols_*.tar.gz
+mkdir -p volatility3/symbols/linux/
+cp kallsyms System.map-* volatility3/symbols/linux/ 2>/dev/null
+
+# მეთოდი 2: Manual symbol creation
+cd volatility3/symbols
+mkdir -p linux
+echo '{"linux_banner": "Linux version 5.15.0", "symbols": {}}' > linux/ubuntu-5.15.json
+```
+
+### 4.5. Strings Analysis (ყველაზე სანდო მეთოდი)
+
+```bash
+# ძირითადი strings ანალიზი (ყოველთვის მუშაობს)
+cd ~/memory_forensics
+
+echo "=== BASIC MEMORY ANALYSIS ===" > analysis_report.txt
+echo "File: $(ls -lh memory_dump.* | head -1)" >> analysis_report.txt
+echo "Date: $(date)" >> analysis_report.txt
+
+echo -e "\n=== PASSWORDS & SECRETS ===" >> analysis_report.txt
+strings memory_dump.lime | grep -i -E "password|passwd|pwd|secret|login|credential" | head -20 >> analysis_report.txt
+
+echo -e "\n=== EMAIL ADDRESSES ===" >> analysis_report.txt
+strings memory_dump.lime | grep -E "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}" | head -10 >> analysis_report.txt
+
+echo -e "\n=== IP ADDRESSES ===" >> analysis_report.txt
+strings memory_dump.lime | grep -E "([0-9]{1,3}\.){3}[0-9]{1,3}" | sort | uniq | head -20 >> analysis_report.txt
+
+echo -e "\n=== URLs ===" >> analysis_report.txt
+strings memory_dump.lime | grep -E "https?://[^\s]+" | head -15 >> analysis_report.txt
+
+echo -e "\n=== PROCESS NAMES ===" >> analysis_report.txt
+strings memory_dump.lime | grep -E "^/(bin|sbin|usr)/" | head -20 >> analysis_report.txt
+
+echo -e "\n=== COMMANDS ===" >> analysis_report.txt
+strings memory_dump.lime | grep -E "^(sudo|ssh|wget|curl|cat|ls|cd|nano|vim|firefox)" | head -20 >> analysis_report.txt
+
+echo -e "\n=== FILE PATHS ===" >> analysis_report.txt
+strings memory_dump.lime | grep -E "^/[a-zA-Z0-9/._-]+" | head -30 >> analysis_report.txt
+
+# გაჩვენე შედეგი
+cat analysis_report.txt
+```
+
+### 4.6. Manual Process Discovery
+
+```bash
+# Process strings discovery
+echo -e "\n=== MANUAL PROCESS DISCOVERY ===" >> analysis_report.txt
+
+# ძებნა process-related strings
+strings memory_dump.lime | grep -i -E "(firefox|chrome|bash|ssh|python)" | head -10 >> analysis_report.txt
+
+# Memory regions info
+strings memory_dump.lime | grep -E "^\[.*\]" | head -20 >> analysis_report.txt
+
+# Environment variables
+strings memory_dump.lime | grep -E "^[A-Z_]+=" | head -15 >> analysis_report.txt
+```
+
+### 4.6. Process Memory Dump
+
+```bash
+# Dump specific process memory
+vol -f memory_dump.lime linux.proc.dump --pid [PID_NUMBER]
+
+# Map virtual memory
+vol -f memory_dump.lime linux.proc.maps --pid [PID_NUMBER]
+```
+
+---
+
+## ნაბიჯი 5: Advanced Analysis
+
+### 5.1. Malware Detection
+
+```bash
+# Check for hidden processes
+vol -f memory_dump.lime linux.pslist
+vol -f memory_dump.lime linux.check_syscall
+
+# Look for unusual network connections
+vol -f memory_dump.lime linux.netstat | grep -E "ESTABLISHED|LISTEN"
+```
+
+### 5.2. Timeline Analysis
+
+```bash
+# Create timeline
+vol -f memory_dump.lime timeliner.Timeliner --output-file timeline.csv
+```
+
+### 5.3. Kernel Module Analysis
+
+```bash
+# List loaded kernel modules
+vol -f memory_dump.lime linux.lsmod
+
+# Check for suspicious modules
+vol -f memory_dump.lime linux.check_modules
+```
+
+---
+
+## შესასწავლი პრაქტიკული სავარჯიშოები
+
+### სავარჯიშო 1: პაროლის პოვნა
+1. Ubuntu-ზე შექმენი ტექსტური ფაილი პაროლით
+2. გახსენი იგი text editor-ით
+3. შექმენი memory dump
+4. Kali-ზე იპოვე ეს პაროლი მეხსიერებაში
+
+### სავარჯიშო 2: ბრაუზერის ისტორია
+1. Ubuntu-ზე გახსენი Firefox და ეწვიე რამდენიმე საიტს
+2. შექმენი memory dump
+3. Kali-ზე იპოვე ბრაუზერის ისტორია მეხსიერებაში
+
+### სავარჯიშო 3: SSH კავშირები
+1. Ubuntu-ზე გაუკეთე SSH კავშირი სხვა მანქანასთან
+2. შექმენი memory dump
+3. Kali-ზე იპოვე ქსელური კავშირები
+
+---
+
+## შედეგების გაზიარება და ანალიზი
+
+### Real-Time ანალიზის სკრიპტი
+
+```bash
 #!/bin/bash
+# შექმენი analysis_script.sh
 
-echo "=== Linux Memory Forensics Analysis Report ==="
-echo "Analysis Date: $(date)"
-echo "Target PID: $1"
-echo
+DUMP_FILE="memory_dump.lime"
+OUTPUT_FILE="forensics_report_$(date +%Y%m%d_%H%M%S).txt"
 
-echo "=== System Information ==="
-vol3 -f /tmp/memory_dump.lime linux.info
+echo "Linux Memory Forensics Analysis Report" > $OUTPUT_FILE
+echo "=======================================" >> $OUTPUT_FILE
+echo "Analysis Date: $(date)" >> $OUTPUT_FILE
+echo "Dump File: $DUMP_FILE" >> $OUTPUT_FILE
+echo "File Size: $(ls -lh $DUMP_FILE 2>/dev/null | awk '{print $5}')" >> $OUTPUT_FILE
+echo "" >> $OUTPUT_FILE
 
-echo "=== Process Information ==="
-vol3 -f /tmp/memory_dump.lime linux.pslist | grep $1
+# Volatility Analysis (if working)
+echo "=== VOLATILITY ANALYSIS ===" >> $OUTPUT_FILE
+python3 volatility3/vol.py -f $DUMP_FILE linux.pslist.PsList >> $OUTPUT_FILE 2>/dev/null || echo "Volatility analysis failed - using strings method" >> $OUTPUT_FILE
 
-echo "=== Memory Maps ==="
-vol3 -f /tmp/memory_dump.lime linux.proc_maps --pid $1
+echo -e "\n=== STRINGS ANALYSIS ===" >> $OUTPUT_FILE
 
-echo "=== Network Connections ==="
-vol3 -f /tmp/memory_dump.lime linux.netstat | grep $1
+echo "--- Credentials ---" >> $OUTPUT_FILE
+strings $DUMP_FILE | grep -i -E "password|passwd|secret|login|credential" | head -20 >> $OUTPUT_FILE
 
-echo "=== String Analysis ==="
-vol3 -f /tmp/memory_dump.lime linux.strings --pid $1 | wc -l
-echo "Total strings found in process memory"
+echo -e "\n--- Network Info ---" >> $OUTPUT_FILE
+strings $DUMP_FILE | grep -E "([0-9]{1,3}\.){3}[0-9]{1,3}" | sort | uniq | head -20 >> $OUTPUT_FILE
 
-echo "=== Analysis Complete ==="
-EOF
+echo -e "\n--- Process Activity ---" >> $OUTPUT_FILE
+strings $DUMP_FILE | grep -E "(firefox|chrome|ssh|bash|python|wget|curl)" | head -20 >> $OUTPUT_FILE
 
-chmod +x forensic_analysis.sh
-./forensic_analysis.sh $TEST_PID > /tmp/forensic_report.txt
+echo -e "\n--- File Access ---" >> $OUTPUT_FILE
+strings $DUMP_FILE | grep -E "^/[a-zA-Z0-9/._-]+\.(txt|log|conf|key)" | head -20 >> $OUTPUT_FILE
+
+echo "Analysis completed! Results saved to: $OUTPUT_FILE"
 ```
 
-### **📝 ქართული განმარტება:**
-ეს სკრიპტი აგენერირებს სრულ ანგარიშს მეხსიერების ანალიზის შესახებ, რომელიც შეიძლება გამოყენებულ იქნას იურიდიული მოწმობის ან უსაფრთხოების ინციდენტის გამოძიებისას.
-
----
-
-## 🎓 **ეტაპი 8: სტუდენტური დავალებები**
-
-### **დავალება 1: მეხსიერების არტეფაქტების ძიება** ⭐
-მოძებნეთ თქვენი ტესტური პროცესის მეხსიერებაში:
-- პაროლები ან საიდუმლო keys-ები
-- ქსელური კავშირების ისტორია
-- გახსნილი ფაილების სია
-
-### **დავალება 2: Process Hollowing იმიტაცია** ⭐⭐
-შექმენით სკრიპტი, რომელიც:
-- იქმნის ლეგიტიმურ პროცესს
-- ჩანაცვლებს მის კოდს სხვა executable-ით
-- დააფიქსირებს ცვლილებებს მეხსიერების dump-ში
-
-### **დავალება 3: Rootkit Detection** ⭐⭐⭐
-განავითარეთ მეთოდი, რომელიც:
-- შეადარებს pslist-ს სხვადასხვა წყაროებიდან
-- დააფიქსირებს დამალულ პროცესებს
-- გამოავლენს მეხსიერების anomalies-ს
-
----
-
-## 🔧 **დამხმარე სკრიპტები და ხელსაწყოები**
-
-### **მეხსიერების მონიტორინგის სკრიპტი**
+გაუშვი ეს სკრიპტი:
 
 ```bash
-# Memory monitoring script
-cat > memory_monitor.py << 'EOF'
-#!/usr/bin/env python3
-import psutil
-import time
-import json
-from datetime import datetime
-
-def monitor_process(pid):
-    try:
-        process = psutil.Process(pid)
-        info = {
-            'timestamp': datetime.now().isoformat(),
-            'pid': pid,
-            'name': process.name(),
-            'memory_percent': process.memory_percent(),
-            'memory_info': process.memory_info()._asdict(),
-            'open_files': [f.path for f in process.open_files()],
-            'connections': [conn._asdict() for conn in process.connections()]
-        }
-        return info
-    except psutil.NoSuchProcess:
-        return None
-
-if __name__ == "__main__":
-    import sys
-    if len(sys.argv) != 2:
-        print("Usage: python3 memory_monitor.py <PID>")
-        sys.exit(1)
-    
-    pid = int(sys.argv[1])
-    while True:
-        info = monitor_process(pid)
-        if info:
-            print(json.dumps(info, indent=2))
-        time.sleep(5)
-EOF
-
-chmod +x memory_monitor.py
+chmod +x analysis_script.sh
+./analysis_script.sh
 ```
 
 ---
 
+## გამჭრიახი ტიპები და პრობლემების გადაწყვეტა
 
-## 🚨 **უსაფრთხოების გაფრთხილება**
+### Symbol Table პრობლემები
 
-**მნიშვნელოვანია:** ეს ლაბორატორია განკუთვნილია მხოლოდ საგანმანათლებლო მიზნებისთვის კონტროლირებად გარემოში. არაფერი გამოიყენოთ რეალურ სისტემებზე ნებართვის გარეშე.
+```bash
+# თუ "Unsatisfied requirement" ერორი:
 
-### **ეთიკური ჰაკინგის პრინციპები:**
-1. მუდამ მოიპოვეთ ნებართვა
-2. არ დააზიანოთ სისტემები
-3. დაიცავით კონფიდენციალურობა
-4. შეატყობინეთ აღმოჩენილი vulnerabilities-ების შესახებ
+# Solution 1: მარტივი strings ანალიზი
+echo "Volatility არ მუშაობს - მაგრამ strings მუშაობს!"
+strings memory_dump.lime | grep -i "password"
 
----
+# Solution 2: Volatility 2 გამოცდა
+volatility --info | grep Linux  # ნახე ხელმისაწვდომი profiles
+volatility -f memory_dump.lime --profile=LinuxGenericx64 linux_pslist
 
-*ეს ლაბორატორია მომზადებულია საქართველოს უნივერსიტეტების კიბერუსაფრთხოების საგანმანათლებლო პროგრამებისთვის. ყველა კომანდა და სკრიპტი ტესტირებულია Ubuntu 20.04/22.04 LTS სისტემაზე.*
+# Solution 3: ახალი memory dump AVML-ით
+# (უკან Ubuntu-ზე დაბრუნება)
+```
+
+### Memory Dump პრობლემები
+
+```bash
+# თუ ფაილი ძალიან დიდია:
+# შეამცირე ზომა:
+sudo dd if=/proc/kcore of=/tmp/small_dump.raw bs=1M count=512
+
+# თუ ფაილი დაზიანებულია:
+file memory_dump.lime  # შეამოწმე ტიპი
+head -c 1000 memory_dump.lime | strings  # შეამოწმე შინაარსი
+```
+
+### Performance ოპტიმიზაცია
+
+```bash
+# დიდ ფაილებთან მუშაობისთვის:
+# გამოიყენე parallel processing
+strings memory_dump.lime | parallel --pipe grep -i "password"
+
+# ან chunk-based ანალიზი:
+split -b 100M memory_dump.lime chunk_
+for chunk in chunk_*; do
+    strings $chunk | grep -i "password" >> passwords.txt
+done
+```
