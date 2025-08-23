@@ -7,11 +7,6 @@
 - **Target მანქანა**: Ubuntu 22.04 (ვინც არის დაზარალებული)
 - **Forensic მანქანა**: Kali Linux (ვისაც აკეთებს ანალიზს)
 
-#ყურადRევა!!!
-git clone https://github.com/volatilityfoundation/volatility3.git
-cd volatility3/
-pip3 install -r requirements.txt
-
 ---
 
 ## ნაბიჯი 1: Ubuntu 22.04 მანქანის მომზადება (Target)
